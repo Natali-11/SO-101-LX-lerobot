@@ -61,6 +61,8 @@ wrist_flex, wrist_roll, gripper; ключи действий вида "shoulder_
 - `scripts/check_bus.py` — связь с моторами и частота цикла (`--write`).
 - `scripts/check_robot.py` — сдвиг одного сустава (`--joint`) и сравнение с командой.
 - `scripts/check_gripper.py` — захват в настоящем цикле, проверка защиты от перегрева.
+- `scripts/check_dataset_compat.py` — сравнить датасет LeRobot (оригинальной SO-101 или свой)
+  с нашей рукой: суставы, порядок, единицы, диапазоны против калибровки, камеры.
 - Тесты без железа: `python -m pytest tests` (имитация моторов в `tests/test_lx_bus.py`).
 
 ## Сборка руки (правило)
@@ -90,3 +92,5 @@ wrist_flex, wrist_roll, gripper; ключи действий вида "shoulder_
     --teleop.type=so101_encoder_leader --teleop.port=COMx --teleop.id=my_leader --fps=20`
 6. Камеры (2 USB-камеры, 640×480, 30 fps), затем `lerobot-record`.
 7. ML: начать с ACT на своих ~50 эпизодах, затем дообучение SmolVLA.
+   ACT в LeRobot требует хотя бы одну камеру. Обучение — не на ноутбуке
+   (i5-1235U, Iris Xe, нет NVIDIA): Kaggle / Colab / GPU в вузе; запуск ACT на ноутбуке.
