@@ -13,8 +13,11 @@
 - Питание сервоприводов отдельно от USB. Блок даёт 8,4 В (одно время было 9,4 В —
   проверить маркировку моторов, для не-HV версий предел 8,4 В).
 - Плата в лаборатории — COM4.
-- Leader-рука: склоняемся к энкодерам AS5600 (6 шт. + запас) + ESP32 в корпусах-заглушках
-  вместо моторов (другие варианты: LX с выключенным удержанием, STS3215, потенциометры).
+- Leader-рука: проект open-source-leader-arm
+  (https://github.com/Matheshwaranpitchai/open-source-leader-arm, Apache 2.0):
+  6 энкодеров AS5600 + мультиплексор TCA9548A + ESP32. Прошивка firmware.ino из того
+  проекта без изменений; их плагин encoder_leader НЕ используем (у него единицы
+  −100…100 по пределам MuJoCo, не совпадают с нашим follower).
 
 ## Программное окружение (Windows)
 - Глобальный Python 3.13: на нём работает `lx_setup.py` (pyserial стоит).
@@ -44,6 +47,11 @@
    calibration\robots\so101_lx_follower\<id>.json
 4. Саму библиотеку LeRobot не правим. `lerobot-setup-motors` не поддерживается:
    ID назначаются через `scripts/center_motors.py --set-id`.
+5. `so101_encoder_leader.py` — `SO101EncoderLeader(Teleoperator)`, тип
+   `so101_encoder_leader`. Читает строки ESP32, отдаёт действия сразу в единицах
+   follower. Калибровка по двум одинаковым позам обеих рук (нужен откалиброванный
+   follower): для суставов только направление (масштаб 1°=1°), для захвата —
+   линейная связь рукоятка → проценты. Хранится в своём JSON, делается один раз.
 Имена суставов как в SO-101: shoulder_pan, shoulder_lift, elbow_flex,
 wrist_flex, wrist_roll, gripper; ключи действий вида "shoulder_pan.pos".
 
@@ -52,6 +60,7 @@ wrist_flex, wrist_roll, gripper; ключи действий вида "shoulder_
   и держать, пока надеваются качалки.
 - `scripts/check_bus.py` — связь с моторами и частота цикла (`--write`).
 - `scripts/check_robot.py` — сдвиг одного сустава (`--joint`) и сравнение с командой.
+- `scripts/check_gripper.py` — захват в настоящем цикле, проверка защиты от перегрева.
 - Тесты без железа: `python -m pytest tests` (имитация моторов в `tests/test_lx_bus.py`).
 
 ## Сборка руки (правило)
@@ -65,14 +74,19 @@ wrist_flex, wrist_roll, gripper; ключи действий вида "shoulder_
   → 27 Гц на 5 моторах; на 6 ожидается ~22 Гц.
 - Найдено: качалка shoulder_lift стояла со сдвигом (калибровка давала 0–700, потом
   ложные 0–1000), elbow_flex у края шкалы. Решение — пересборка с центровкой.
-- Не проверено на железе: захват и его защита, быстрое чтение позиции в LXBus.
+- Пересборка с центровкой: калибровка 6 моторов без выходов за шкалу у суставов
+  с упорами. Захват: 0 % = открыт при drive_mode 0 — решено перевернуть (drive_mode 1).
+- Не проверено на железе: защита захвата, быстрое чтение позиции в LXBus, leader
+  (на имитации проходят lerobot-calibrate и lerobot-teleoperate).
 
 ## Ближайшие шаги
-1. Назначить новому мотору ID 6, выставить все моторы на 500, пересобрать руку.
-2. `lerobot-calibrate --robot.type=so101_lx_follower --robot.port=COM4 --robot.id=my_lx_arm`,
-   проверить таблицу (нет 0 и 1000 у суставов с упорами).
-3. `check_robot.py` для каждого сустава, включая gripper.
-4. Частота: замер с новым lx_bus.py; если мало — Latency Timer адаптера = 1 мс,
-   иначе работать на 25 Гц (`--fps=25`).
-5. Leader на энкодерах + плагин `lerobot_teleoperator_...`, затем `lerobot-teleoperate`.
+1. Захват: drive_mode 1 в калибровке, `check_gripper.py` без предмета и с ластиком.
+2. Частота с 6 моторами (`check_bus.py`); телеуправление запускать с `--fps=20` или 25.
+3. Leader: собрать, прошить firmware.ino, проверить монитор порта (6 чисел в строке).
+4. Калибровка leader:
+   `lerobot-calibrate --teleop.type=so101_encoder_leader --teleop.port=COMx --teleop.id=my_leader
+    --teleop.follower_port=COM4 --teleop.follower_id=my_lx_arm`
+5. `lerobot-teleoperate --robot.type=so101_lx_follower --robot.port=COM4 --robot.id=my_lx_arm
+    --teleop.type=so101_encoder_leader --teleop.port=COMx --teleop.id=my_leader --fps=20`
 6. Камеры (2 USB-камеры, 640×480, 30 fps), затем `lerobot-record`.
+7. ML: начать с ACT на своих ~50 эпизодах, затем дообучение SmolVLA.
