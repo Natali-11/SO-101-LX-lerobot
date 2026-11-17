@@ -26,23 +26,42 @@ from lerobot_robot_so101_lx.lx_bus import DEGREES_PER_STEP
 GRIPPER_KEY = "gripper.pos"
 
 
-def load_meta(repo_id: str | None, root: str | None) -> tuple[dict, dict]:
+def _fetch(repo_id: str | None, root: str | None, relpath: str) -> Path:
+    """Путь к файлу датасета: на диске (--root) или скачанный с Hugging Face."""
     if root:
-        base = Path(root)
-        info = json.loads((base / "meta" / "info.json").read_text(encoding="utf-8"))
-        stats_path = base / "meta" / "stats.json"
-        stats = json.loads(stats_path.read_text(encoding="utf-8")) if stats_path.is_file() else {}
-        return info, stats
+        return Path(root) / relpath
     from huggingface_hub import hf_hub_download
 
-    info_path = hf_hub_download(repo_id, "meta/info.json", repo_type="dataset")
-    info = json.loads(Path(info_path).read_text(encoding="utf-8"))
+    return Path(hf_hub_download(repo_id, relpath, repo_type="dataset"))
+
+
+def load_meta(repo_id: str | None, root: str | None) -> tuple[dict, dict, str]:
+    """Описание датасета, статистика и откуда она взята (или почему её нет)."""
+    info = json.loads(_fetch(repo_id, root, "meta/info.json").read_text(encoding="utf-8"))
     try:
-        stats_path = hf_hub_download(repo_id, "meta/stats.json", repo_type="dataset")
-        stats = json.loads(Path(stats_path).read_text(encoding="utf-8"))
-    except Exception:
-        stats = {}
-    return info, stats
+        stats = json.loads(_fetch(repo_id, root, "meta/stats.json").read_text(encoding="utf-8"))
+        if stats.get("action", {}).get("min") is not None:
+            return info, stats, "meta/stats.json"
+        reason = "в meta/stats.json нет статистики action"
+    except Exception as e:
+        reason = f"meta/stats.json не получен ({type(e).__name__})"
+
+    # Запасной путь: посчитать пределы прямо по записанным действиям первого файла данных.
+    try:
+        import pyarrow.parquet as pq
+    except ImportError:
+        return info, {}, f"{reason}; для расчёта по данным нужен pyarrow: pip install pyarrow"
+    data_path = info.get("data_path", "data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet")
+    try:
+        relpath = data_path.format(chunk_index=0, file_index=0, episode_chunk=0, episode_index=0)
+        rows = pq.read_table(_fetch(repo_id, root, relpath), columns=["action"]).column("action").to_pylist()
+    except Exception as e:
+        return info, {}, f"{reason}; файл данных не прочитан ({type(e).__name__}: {e})"
+    if not rows:
+        return info, {}, f"{reason}; файл данных пуст"
+    columns = list(zip(*rows))
+    stats = {"action": {"min": [min(c) for c in columns], "max": [max(c) for c in columns]}}
+    return info, stats, f"{relpath} ({len(rows)} шагов; {reason})"
 
 
 def compare_names(title: str, theirs: list[str] | None, ours: list[str]) -> bool:
@@ -83,7 +102,7 @@ def main() -> int:
     robot = SO101LXFollower(SO101LXFollowerConfig(port="не используется", id=args.robot_id or "compat_check"))
     ours = list(robot.action_features)
 
-    info, stats = load_meta(args.repo_id, args.root)
+    info, stats, stats_source = load_meta(args.repo_id, args.root)
     features = info.get("features", {})
     print(f"Датасет: {args.repo_id or args.root}")
     print(f"  тип робота: {info.get('robot_type')}, частота: {info.get('fps')} Гц, "
@@ -95,11 +114,12 @@ def main() -> int:
     ok_action = compare_names("action", action_names, ours)
     ok_state = compare_names("observation.state", state_names, ours)
 
-    print("\n2. Единицы (по статистике action)")
+    print("\n2. Единицы (по пределам action)")
     units_ok = None
     if not stats.get("action") or not action_names:
-        print("  статистики нет — единицы не определить")
+        print(f"  не определить: {stats_source}")
     else:
+        print(f"  источник: {stats_source}")
         mins, maxs = stats["action"]["min"], stats["action"]["max"]
         body = [i for i, n in enumerate(action_names) if n != GRIPPER_KEY]
         biggest = max(max(abs(mins[i]), abs(maxs[i])) for i in body) if body else 0
@@ -141,10 +161,13 @@ def main() -> int:
         print("  камер нет")
 
     print("\nИтог:", end=" ")
-    if ok_action and ok_state and units_ok is not False:
-        print("формат данных совместим с нашей рукой.")
+    if not (ok_action and ok_state):
+        print("суставы не совпадают — данные несовместимы без переделки.")
+        return 1
+    if units_ok:
+        print("суставы и единицы совпадают — формат данных совместим с нашей рукой.")
         return 0
-    print("есть отличия — см. выше.")
+    print("суставы совпадают, но единицы НЕ подтверждены — см. пункт 2.")
     return 1
 
 
