@@ -57,6 +57,7 @@ class ArmState:
     error: str | None = None
     message: str | None = None
     health: dict[str, tuple[float | None, int | None]] = field(default_factory=dict)
+    health_time: float = 0.0  # когда прочитаны health (time.monotonic), 0 — ещё не читали
 
 
 class ArmController:
@@ -88,6 +89,7 @@ class ArmController:
                 error=s.error,
                 message=s.message,
                 health=dict(s.health),
+                health_time=s.health_time,
             )
 
     @property
@@ -219,7 +221,7 @@ class ArmController:
                     if program:
                         target = self._clip(program[0][1], target, limits)
                 elif kind == "health":
-                    self._set(health=self._read_health(robot))
+                    self._set(health=self._read_health(robot), health_time=time.monotonic())
 
             now = time.perf_counter()
             dt, last = now - last, now

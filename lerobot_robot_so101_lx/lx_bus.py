@@ -26,6 +26,14 @@ class LXBusError(RuntimeError):
     """Ошибка обмена с сервоприводами LX."""
 
 
+# Чтения, ответ на которые разбирается без библиотеки: команда, число байт данных, со знаком ли.
+_FAST_READS = {
+    "get_position": (lx.SERVO_POS_READ, 2, True),
+    "get_voltage": (lx.SERVO_VIN_READ, 2, False),  # мВ
+    "get_temperature": (lx.SERVO_TEMP_READ, 1, False),  # °C
+}
+
+
 class _BadReply(Exception):
     """Ответ мотора не пришёл целиком или испорчен; запрос будет повторён."""
 
@@ -134,8 +142,8 @@ class LXBus:
             try:
                 # Выбросить остатки опоздавших ответов, чтобы не принять старый ответ за новый.
                 self._serial.reset_input_buffer()
-                if method == "get_position":
-                    return self._read_position_fast(motor_id)
+                if method in _FAST_READS:
+                    return self._read_fast(motor_id, *_FAST_READS[method])
                 return getattr(ctrl, method)(motor_id, self.timeout)
             except (lx.TimeoutError, IndexError, _BadReply) as e:
                 last_error = e
@@ -143,31 +151,32 @@ class LXBus:
             f"Мотор '{motor}' (id={motor_id}) не ответил за {1 + self.num_retry} попыток."
         ) from last_error
 
-    def _read_position_fast(self, motor_id: int) -> int:
-        """Запросить позицию и прочитать ответ одним обращением к порту.
+    def _read_fast(self, motor_id: int, command: int, n_params: int, signed: bool) -> int:
+        """Запросить значение и прочитать ответ одним обращением к порту.
 
         Библиотека читает ответ пятью кусочками и перед каждым меняет таймаут порта,
-        что в Windows заново настраивает порт. Позиция читается в каждом цикле
-        управления, поэтому здесь ответ известной длины (8 байт) читается целиком.
+        что в Windows заново настраивает порт и не укладывается в короткий таймаут.
+        Поэтому позиция, напряжение и температура (ответы известной длины)
+        читаются здесь целиком: 55 55 id длина команда параметры контрольная_сумма.
         """
         ser = self._serial
         if ser.timeout != self.timeout:  # библиотека могла изменить таймаут
             ser.timeout = self.timeout
-        length, command = 3, lx.SERVO_POS_READ
-        checksum = 255 - ((motor_id + length + command) % 256)
-        ser.write(bytes([0x55, 0x55, motor_id, length, command, checksum]))
+        checksum = 255 - ((motor_id + 3 + command) % 256)
+        ser.write(bytes([0x55, 0x55, motor_id, 3, command, checksum]))
 
-        reply = ser.read(8)  # 55 55 id 05 1C младший старший контрольная_сумма
-        if len(reply) != 8:
-            raise _BadReply(f"пришло {len(reply)} байт из 8")
+        size = 6 + n_params
+        reply = ser.read(size)
+        if len(reply) != size:
+            raise _BadReply(f"пришло {len(reply)} байт из {size}")
         header_ok = reply[0] == 0x55 and reply[1] == 0x55
-        fields_ok = reply[2] == motor_id and reply[3] == 5 and reply[4] == command
-        checksum_ok = reply[7] == 255 - (sum(reply[2:7]) % 256)
+        fields_ok = reply[2] == motor_id and reply[3] == 3 + n_params and reply[4] == command
+        checksum_ok = reply[-1] == 255 - (sum(reply[2:-1]) % 256)
         if not (header_ok and fields_ok and checksum_ok):
             raise _BadReply(f"испорченный ответ: {list(reply)}")
 
-        position = reply[5] + reply[6] * 256
-        return position - 65536 if position > 32767 else position
+        value = reply[5] if n_params == 1 else reply[5] + reply[6] * 256
+        return value - 65536 if signed and value > 32767 else value
 
     def ping(self, motor: str) -> bool:
         """True, если мотор отвечает на запрос позиции."""

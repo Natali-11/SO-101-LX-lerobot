@@ -132,9 +132,20 @@ def test_retry_recovers_from_corrupted_reply(fake):
 def test_position_read_restores_port_timeout(fake):
     bus = make_bus()
     bus.connect()
-    bus.read_voltage("a")  # чтение через библиотеку меняет таймаут порта
+    fake.timeout = 1.0  # чтение через библиотеку (например, lx_setup.py) меняет таймаут порта
     assert bus.read_position("a") == 500
     assert fake.timeout == 0.01
+
+
+def test_voltage_and_temperature_use_one_port_read(fake, monkeypatch):
+    bus = make_bus()
+    bus.connect()
+    reads = []
+    original = fake.read
+    monkeypatch.setattr(fake, "read", lambda size=1: reads.append(size) or original(size))
+    assert bus.read_voltage("a") == pytest.approx(7.4)
+    assert bus.read_temperature("a") == 31
+    assert reads == [8, 7]  # ответ целиком, без побайтового чтения библиотеки
 
 
 def test_handshake_reports_missing_motor(fake):

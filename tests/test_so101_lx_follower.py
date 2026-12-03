@@ -213,6 +213,21 @@ def test_gripper_moving_freely_is_not_limited(tmp_path, fake, monkeypatch):
         clock.now += 0.3
 
 
+def test_idle_gripper_is_not_taken_as_blocked(tmp_path, fake, monkeypatch):
+    clock = FakeClock()
+    monkeypatch.setattr(robot_module.time, "monotonic", clock)
+    robot = calibrated_robot(tmp_path)  # захват 300..600, стоит на 300
+    robot.connect()
+    for _ in range(5):  # захват долго стоит на месте, цель рядом
+        robot.get_observation()
+        robot.send_action({"gripper.pos": 0.0})
+        clock.now += 0.5
+    # Новая далёкая цель: губки ещё не успели сдвинуться, но это не упор.
+    robot.get_observation()
+    robot.send_action({"gripper.pos": 100.0})
+    assert fake.positions[5] == 600
+
+
 def test_gripper_protection_can_be_disabled(tmp_path, fake, monkeypatch):
     clock = FakeClock()
     monkeypatch.setattr(robot_module.time, "monotonic", clock)

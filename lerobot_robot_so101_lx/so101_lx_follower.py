@@ -54,6 +54,9 @@ class SO101LXFollower(Robot):
         self._gripper_prev_present: int | None = None
         self._gripper_still_since: float | None = None
         self._gripper_squeeze_dir = 0  # 0 — защита не действует, ±1 — в какую сторону сжимает
+        # С какого момента цель захвата далеко от губок (и в какую сторону).
+        self._gripper_far_since: float | None = None
+        self._gripper_far_dir = 0
 
     # ------------------------------------------------------------ описание
 
@@ -100,6 +103,8 @@ class SO101LXFollower(Robot):
         self._gripper_prev_present = None
         self._gripper_still_since = None
         self._gripper_squeeze_dir = 0
+        self._gripper_far_since = None
+        self._gripper_far_dir = 0
 
     @check_if_not_connected
     def disconnect(self) -> None:
@@ -280,12 +285,22 @@ class SO101LXFollower(Robot):
         if cfg.gripper_stall_time_s is None or present is None:
             return goal
 
+        now = time.monotonic()
         error = goal - present
         direction = (error > 0) - (error < 0)
-        if abs(error) <= cfg.gripper_stall_steps or direction != self._gripper_squeeze_dir:
+        far = abs(error) > cfg.gripper_stall_steps
+        # Упёршимся считается захват, который не двигается, хотя цель далеко. Считаем оба
+        # условия с момента, когда они наступили: губки, стоявшие без дела до новой команды,
+        # ещё не упёрлись.
+        if not far:
+            self._gripper_far_since, self._gripper_far_dir = None, 0
+        elif self._gripper_far_since is None or self._gripper_far_dir != direction:
+            self._gripper_far_since, self._gripper_far_dir = now, direction
+        if not far or direction != self._gripper_squeeze_dir:
             self._gripper_squeeze_dir = 0  # захват открывают или цель близко — защита снята
-        if self._gripper_squeeze_dir == 0 and abs(error) > cfg.gripper_stall_steps:
-            stalled_for = 0.0 if self._gripper_still_since is None else time.monotonic() - self._gripper_still_since
+        if self._gripper_squeeze_dir == 0 and far:
+            still_for = 0.0 if self._gripper_still_since is None else now - self._gripper_still_since
+            stalled_for = min(still_for, now - self._gripper_far_since)
             if stalled_for >= cfg.gripper_stall_time_s:
                 self._gripper_squeeze_dir = direction
                 logger.info(f"{self}: захват упёрся (цель {goal}, положение {present}), усилие снижено.")
