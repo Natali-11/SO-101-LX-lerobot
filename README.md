@@ -30,7 +30,8 @@
 | `LewanSoul-master/` | Исходная библиотека протокола LX и утилита настройки приводов |
 | `репозиторий с рукой-лидером/open-source-leader-arm-main/` | Материалы стороннего проекта под лицензией Apache 2.0, включая CAD-модели, прошивку, схемы и инструкции |
 | `firmware_leader/` | Прошивка ведущей руки для ESP32 (Arduino) |
-| `scripts/` | Запуск окна управления, центровка приводов, диагностика шины, проверка суставов, захвата и совместимости датасета |
+| `calibration_files/` | Калибровка ведомой и ведущей руки для переноса между компьютерами (`scripts/calibration_sync.py`) |
+| `scripts/` | Запуск окна управления, перенос калибровки, центровка приводов, диагностика шины, проверка суставов, захвата и совместимости датасета |
 | `tests/` | Тесты шины и обоих классов рук без физического стенда |
 
 ## Запуск в Windows
@@ -113,7 +114,15 @@ lerobot-calibrate --teleop.type=so101_encoder_leader --teleop.port=COM6 --teleop
 lerobot-teleoperate --robot.type=so101_lx_follower --robot.port=COM7 --robot.id=SO-101-LX-lerobot --teleop.type=so101_encoder_leader --teleop.port=COM6 --teleop.id=my_leader --fps=20
 ```
 
-Файлы калибровки хранятся не в репозитории, а в папке пользователя: `%USERPROFILE%\.cache\huggingface\lerobot\calibration\robots\so101_lx_follower\SO-101-LX-lerobot.json` и `...\calibration\teleoperators\so101_encoder_leader\my_leader.json`. Чтобы работать с теми же руками на другом компьютере, эти файлы копируются в такие же папки.
+Программы ищут калибровку в папке пользователя: `%USERPROFILE%\.cache\huggingface\lerobot\calibration\robots\so101_lx_follower\SO-101-LX-lerobot.json` и `...\calibration\teleoperators\so101_encoder_leader\my_leader.json`. Копия этих файлов хранится в репозитории, в `calibration_files/` (с той же структурой папок), чтобы работать с теми же руками на другом компьютере:
+
+```cmd
+python scripts\calibration_sync.py export
+python scripts\calibration_sync.py import
+python scripts\calibration_sync.py status
+```
+
+`export` — после калибровки скопировать файлы из папки пользователя в репозиторий (затем commit и push); `import` — на другом компьютере после `git pull` положить их туда, где их ищут LeRobot, LeLab и окно управления; `status` — показать, совпадают ли копии. Заменяемый файл сохраняется копией `.bak-<время>`. После разборки рук (перестановка качалки мотора, магнита или энкодера) калибровку нужно сделать заново и снова выполнить `export`.
 
 ## Веб-интерфейс LeLab
 

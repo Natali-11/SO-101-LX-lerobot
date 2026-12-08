@@ -1,0 +1,38 @@
+{
+    "shoulder_pan": {
+        "channel": 0,
+        "ref_raw": 798,
+        "offset": -42.43605468749999,
+        "scale": -1.0
+    },
+    "shoulder_lift": {
+        "channel": 1,
+        "ref_raw": 1172,
+        "offset": 50.75999999999999,
+        "scale": 1.0
+    },
+    "elbow_flex": {
+        "channel": 2,
+        "ref_raw": 2176,
+        "offset": -10.843945312499997,
+        "scale": 1.0
+    },
+    "wrist_flex": {
+        "channel": 3,
+        "ref_raw": 4002,
+        "offset": 37.0360546875,
+        "scale": 1.0
+    },
+    "wrist_roll": {
+        "channel": 4,
+        "ref_raw": 2623,
+        "offset": -132.6760546875,
+        "scale": -1.0
+    },
+    "gripper": {
+        "channel": 5,
+        "ref_raw": 3092,
+        "offset": 32.904411764705884,
+        "scale": -1.1067877215737139
+    }
+}
