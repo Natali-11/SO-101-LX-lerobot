@@ -2,6 +2,7 @@
 
 import json
 import sys
+import time
 
 import pytest
 import serial
@@ -234,3 +235,40 @@ def test_lerobot_calibrate_and_teleoperate_commands(hw, monkeypatch):
     lerobot_teleoperate.teleoperate()
     assert {i: follower.positions[i] for i in range(1, 7)} == FOLLOWER_POSE_2
     assert not esp.is_open and not follower.is_open
+
+
+def test_calibration_counts_moves_beyond_half_turn(hw, monkeypatch):
+    """Сустав повернули на 192° между позами: по двум снимкам знак не определить, а слежение определяет."""
+    esp, follower, tmp_path = hw
+    cal = json.loads((tmp_path / "follower" / "arm.json").read_text())
+    cal["wrist_flex"].update(range_min=0, range_max=1000)  # 240° хода, середина 500
+    (tmp_path / "follower" / "arm.json").write_text(json.dumps(cal))
+
+    pose_2 = list(LEADER_POSE_2)
+    turn = round(192 / 360 * 4096)  # 2185 отсчётов — больше полуоборота
+    pose_2[3] = (LEADER_POSE_1[3] + turn) % 4096
+    follower_pose_2 = {**FOLLOWER_POSE_2, 4: 900}  # 100 -> 900 шагов = +192°
+
+    def fake_input(prompt=""):
+        if "Поза 1" in prompt:
+            esp.raw = list(LEADER_POSE_1)
+            follower.positions.update(FOLLOWER_POSE_1)
+            follower.positions[4] = 100
+        elif "Поза 2" in prompt:
+            raw = list(LEADER_POSE_1)
+            for step in range(1, 23):  # оператор поворачивает запястье плавно
+                raw[3] = (LEADER_POSE_1[3] + turn * step // 22) % 4096
+                esp.raw = list(raw)
+                time.sleep(0.02)
+            esp.raw = list(pose_2)
+            follower.positions.update(follower_pose_2)
+        return ""
+
+    monkeypatch.setattr("builtins.input", fake_input)
+    leader = SO101EncoderLeader(leader_config(tmp_path))
+    leader.connect(calibrate=False)
+    leader.calibrate()
+    assert leader.calibration["wrist_flex"].scale == 1.0
+
+    esp.raw = list(pose_2)
+    assert leader.get_action()["wrist_flex.pos"] == pytest.approx(96.0, abs=0.5)  # 900 шагов

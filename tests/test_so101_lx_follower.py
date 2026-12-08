@@ -12,7 +12,7 @@ from lerobot.robots import make_robot_from_config  # noqa: E402
 from test_lx_bus import FakeSerial  # noqa: E402
 
 import lerobot_robot_so101_lx.so101_lx_follower as robot_module  # noqa: E402
-from lerobot_robot_so101_lx import SO101LXFollower, SO101LXFollowerConfig  # noqa: E402
+from lerobot_robot_so101_lx import LXBusError, SO101LXFollower, SO101LXFollowerConfig  # noqa: E402
 
 # Тесты работают с компактной рукой из 5 моторов (захват — ID 5), чтобы не зависеть
 # от набора моторов по умолчанию; набор по умолчанию проверяется отдельно.
@@ -239,6 +239,27 @@ def test_gripper_protection_can_be_disabled(tmp_path, fake, monkeypatch):
         robot.send_action({"gripper.pos": 100.0})
         assert fake.positions[5] == 600
         clock.now += 0.5
+
+
+def test_short_reply_loss_keeps_last_position(tmp_path, fake):
+    robot = calibrated_robot(tmp_path)
+    robot.connect()
+    first = robot.get_observation()
+    fake.positions[1] = 600  # рука сдвинулась, но ответ этого мотора потерялся
+    fake.drop_next = 3  # все 3 попытки чтения первого мотора
+    obs = robot.get_observation()
+    assert obs["shoulder_pan.pos"] == pytest.approx(first["shoulder_pan.pos"])
+    assert robot.get_observation()["shoulder_pan.pos"] == pytest.approx(24.0)  # ответ снова пришёл
+
+
+def test_long_silence_of_a_motor_is_an_error(tmp_path, fake):
+    robot = calibrated_robot(tmp_path)
+    robot.connect()
+    robot.get_observation()
+    fake.drop_next = 10_000
+    with pytest.raises(LXBusError, match="не ответил"):
+        for _ in range(robot_module.MAX_MISSED_READS + 1):
+            robot.get_observation()
 
 
 def test_requires_calibration_and_connection(tmp_path, fake):

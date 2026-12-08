@@ -1,24 +1,27 @@
-// Прошивка ведущей руки (AS5600 x6 + TCA9548A) для ESP32-C3.
+// Прошивка ведущей руки (AS5600 x6 + TCA9548A) для ESP32-WROOM-32 (обычный ESP32).
 //
 // Основа — firmware/firmware.ino из проекта open-source-leader-arm
 // (https://github.com/Matheshwaranpitchai/open-source-leader-arm, лицензия Apache 2.0).
 // Изменения в этой копии:
-//   * I2C на GPIO4 (SDA) и GPIO5 (SCL): у ESP32-C3 выводы GPIO18/19 заняты USB;
-//   * при старте плата до 3 с ждёт, пока откроют порт, чтобы проверку каналов было видно
-//     в Serial Monitor (у ESP32-C3 USB подключён к чипу напрямую);
-//   * проверку каналов можно повторить, отправив в порт букву 's'.
+//   * I2C на GPIO26 (SDA) и GPIO27 (SCL) — так подключён мультиплексор на нашей плате
+//     (в оригинале GPIO18/19);
+//   * проверку каналов можно повторить, отправив в порт букву 's';
+//   * при старте плата ждёт открытия порта не дольше 3 с (нужно только платам со встроенным
+//     USB, например ESP32-C3; на ESP32-WROOM-32 с CP2102 ожидание проходит сразу).
 // Формат данных не изменён: строки диагностики начинаются с '#', затем 100 раз в секунду
 // строка из 6 чисел 0–4095 (или -1, если канал не прочитан) через запятую.
 //
-// Arduino IDE: плата «ESP32C3 Dev Module», Tools → USB CDC On Boot → Enabled, скорость 115200.
+// Arduino IDE: плата «ESP32 Dev Module», скорость 115200. Драйвер USB: Silicon Labs CP210x.
+// Для ESP32-C3 те же выводы нельзя: GPIO18/19 у него заняты USB — поставьте SDA 4, SCL 5,
+// плату «ESP32C3 Dev Module» и Tools → USB CDC On Boot → Enabled.
 
 #include <Wire.h>
 
 #define MUX_ADDR     0x70
 #define AS5600_ADDR  0x36
 #define N_CH         6
-#define SDA_PIN      4
-#define SCL_PIN      5
+#define SDA_PIN      26
+#define SCL_PIN      27
 #define SAMPLE_HZ    100
 #define WAIT_FOR_PORT_MS 3000
 
@@ -81,8 +84,8 @@ void diagnose() {
 
 void setup() {
   Serial.begin(115200);
-  // USB у ESP32-C3 встроен в чип: ждём, пока компьютер откроет порт, но не дольше 3 с,
-  // чтобы плата работала и без открытого порта.
+  // Платы со встроенным USB (ESP32-C3) печатают раньше, чем компьютер откроет порт:
+  // ждём не дольше 3 с. На ESP32-WROOM-32 с CP2102 ожидание проходит сразу.
   uint32_t start = millis();
   while (!Serial && millis() - start < WAIT_FOR_PORT_MS) {
     delay(10);

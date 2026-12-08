@@ -1,8 +1,8 @@
 """Leader-рука на магнитных энкодерах AS5600 для follower SO101LXFollower.
 
 Железо и прошивка ESP32 — из проекта open-source-leader-arm
-(https://github.com/Matheshwaranpitchai/open-source-leader-arm, лицензия Apache 2.0),
-прошивка firmware/firmware.ino используется без изменений. После строк диагностики,
+(https://github.com/Matheshwaranpitchai/open-source-leader-arm, лицензия Apache 2.0);
+у нас копия прошивки с другими выводами I2C, формат данных тот же. После строк диагностики,
 начинающихся с '#', она 100 раз в секунду шлёт строку из чисел через запятую:
 сырой угол каждого энкодера 0–4095 (4096 на оборот) или -1, если канал не читается.
 
@@ -16,6 +16,7 @@ follower ждёт градусы от середины своего хода. З
 
 import json
 import logging
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -167,6 +168,39 @@ class SO101EncoderLeader(Teleoperator):
         counts = self._wait_first_data()
         return {joint: counts[ch] for joint, ch in self.config.channels.items()}
 
+    def _measure_move(self, start: dict[str, int], prompt: str) -> tuple[dict[str, int], dict[str, int]]:
+        """Ждать ENTER и всё это время следить за энкодерами.
+
+        Возвращает сырые углы в конце и поворот каждого сустава от `start` в отсчётах.
+        По двум снимкам нельзя понять, повернулся сустав на 190° вперёд или на 170° назад,
+        поэтому поворот складывается из мелких шагов, пока оператор двигает руку.
+        """
+        channels = self.config.channels
+        last, moved = dict(start), dict.fromkeys(start, 0)
+        stop = threading.Event()
+
+        def track() -> None:
+            while not stop.is_set():
+                counts = self._poll()
+                if counts is None:
+                    continue
+                for joint, ch in channels.items():
+                    if counts[ch] >= 0:
+                        moved[joint] += _wrap(counts[ch] - last[joint])
+                        last[joint] = counts[ch]
+
+        tracker = threading.Thread(target=track, daemon=True)
+        tracker.start()
+        try:
+            input(prompt)
+        finally:
+            stop.set()
+            tracker.join()
+        end = self._read_fresh()
+        for joint, raw in end.items():
+            moved[joint] += _wrap(raw - last[joint])
+        return end, moved
+
     def _reset_tracking(self) -> None:
         self._last_raw = {}
         self._total = {}
@@ -242,18 +276,19 @@ class SO101EncoderLeader(Teleoperator):
                 "(leader — в держатель), захват закрыт. Нажмите ENTER..."
             )
             leader_1, follower_1 = self._read_fresh(), follower.get_observation()
-            input(
+            _, moved = self._measure_move(
+                leader_1,
                 "\nПоза 2. Переведите ОБЕ руки в другую одинаковую позу: каждый сустав повернуть\n"
-                "на 30–150° (плечо поднять, локоть разогнуть, кисть наклонить и повернуть),\n"
-                "захват полностью открыть. Нажмите ENTER..."
+                "на 30–90° в одну и ту же сторону у обеих рук (плечо приподнять, локоть разогнуть,\n"
+                "кисть наклонить и повернуть), захват полностью открыть. Нажмите ENTER...",
             )
-            leader_2, follower_2 = self._read_fresh(), follower.get_observation()
+            follower_2 = follower.get_observation()
         finally:
             follower.disconnect()
 
         calibration, problems, mismatches = {}, [], {}
         for joint, ch in cfg.channels.items():
-            d_leader = _wrap(leader_2[joint] - leader_1[joint]) * DEG_PER_COUNT
+            d_leader = moved[joint] * DEG_PER_COUNT
             f1, f2 = follower_1[f"{joint}.pos"], follower_2[f"{joint}.pos"]
             d_follower = f2 - f1
             min_follower = MIN_GRIPPER_MOVE if joint == GRIPPER else MIN_MOVE_DEG
@@ -269,7 +304,12 @@ class SO101EncoderLeader(Teleoperator):
                 scale = 1.0 if d_follower * d_leader > 0 else -1.0
                 mismatches[joint] = d_follower - scale * d_leader
                 offset = (f1 + (f2 - scale * d_leader)) / 2
-            calibration[joint] = JointMapping(channel=ch, ref_raw=leader_1[joint], offset=offset, scale=scale)
+            # Опорная точка — посередине между позами: при запуске телеуправления положение
+            # leader считается от неё в пределах полуоборота, так запас в обе стороны больше.
+            half = moved[joint] // 2
+            ref_raw = (leader_1[joint] + half) % COUNTS_PER_REV
+            offset += scale * half * DEG_PER_COUNT
+            calibration[joint] = JointMapping(channel=ch, ref_raw=ref_raw, offset=offset, scale=scale)
 
         if problems:
             raise RuntimeError(

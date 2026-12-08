@@ -22,7 +22,7 @@ from lerobot.utils.decorators import check_if_already_connected, check_if_not_co
 from lerobot.utils.utils import enter_pressed
 
 from .config_so101_lx_follower import SO101LXFollowerConfig
-from .lx_bus import DEGREES_PER_STEP, POSITION_MAX, POSITION_MIN, LXBus
+from .lx_bus import DEGREES_PER_STEP, POSITION_MAX, POSITION_MIN, LXBus, LXBusError
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +31,10 @@ GRIPPER = "gripper"
 GRIPPER_STILL_STEPS = 3
 # Диапазон уже этого числа шагов (≈5°) считаем ошибкой калибровки: сустав не двигали.
 MIN_RANGE_STEPS = 20
+# Сколько циклов подряд мотор может не ответить, пока подставляется его прошлое положение.
+# Одиночные потери ответа на шине LX бывают (помеха, просадка питания при рывке); останавливать
+# из-за них телеуправление или запись незачем. Дольше — значит, с мотором что-то не так.
+MAX_MISSED_READS = 10
 
 
 class SO101LXFollower(Robot):
@@ -54,6 +58,7 @@ class SO101LXFollower(Robot):
         self._gripper_prev_present: int | None = None
         self._gripper_still_since: float | None = None
         self._gripper_squeeze_dir = 0  # 0 — защита не действует, ±1 — в какую сторону сжимает
+        self._missed_reads: dict[str, int] = {}  # сколько циклов подряд мотор не отвечает
         # С какого момента цель захвата далеко от губок (и в какую сторону).
         self._gripper_far_since: float | None = None
         self._gripper_far_dir = 0
@@ -105,6 +110,7 @@ class SO101LXFollower(Robot):
         self._gripper_squeeze_dir = 0
         self._gripper_far_since = None
         self._gripper_far_dir = 0
+        self._missed_reads = {}
 
     @check_if_not_connected
     def disconnect(self) -> None:
@@ -212,8 +218,20 @@ class SO101LXFollower(Robot):
             raise RuntimeError(f"{self} не откалиброван. Запустите lerobot-calibrate.")
 
     def _read_normalized(self) -> dict[str, float]:
-        raw = self.bus.read_positions()
-        self._remember_present(raw)
+        raw, fresh = {}, {}
+        for motor in self.bus.motors:
+            try:
+                fresh[motor] = raw[motor] = self.bus.read_position(motor)
+                self._missed_reads[motor] = 0
+            except LXBusError:
+                missed = self._missed_reads.get(motor, 0) + 1
+                self._missed_reads[motor] = missed
+                last = self._last_present_raw.get(motor)
+                if last is None or missed > MAX_MISSED_READS:
+                    raise
+                logger.warning(f"{self}: мотор '{motor}' не ответил ({missed} раз подряд), беру прошлое положение.")
+                raw[motor] = last
+        self._remember_present(fresh)  # прошлое положение — не новое: защита захвата его не учитывает
         return {motor: self._normalize(motor, pos) for motor, pos in raw.items()}
 
     # ------------------------------------------------------ работа в цикле
